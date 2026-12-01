@@ -1977,13 +1977,57 @@ public final class MainWindowController: NSObject, NSWindowDelegate {
 
     /// The update-card coordinator, once `AppDelegate` has built it — only for a release
     /// build, or a dev build with `TKZMUX_UPDATE_URL`. The sidebar's card links route here, and
-    /// "Restart to update" comes back as `restartForUpdate(installed:)`.
+    /// "Restart to update" comes back as `restartForUpdate(installed:)`. Setting it is also what
+    /// registers "Check for Updates…", so it must be set before `installMainMenu`.
     public var update: UpdateIntegration? {
         didSet {
             guard let update else { return }
             sidebar.onUpdateAction = { [weak update] action in update?.perform(action) }
             update.onRestartRequested = { [weak self] installed in self?.restartForUpdate(installed: installed) }
             update.start()
+            dispatcher.setHandler(.checkForUpdates) { [weak self] in self?.checkForUpdates() }
+            // One alert per question: a second click while the first check is out does nothing.
+            dispatcher.setEnabled(.checkForUpdates) { [weak self] in self?.isCheckingForUpdates == false }
+        }
+    }
+
+    /// A "Check for Updates…" is waiting on GitHub.
+    private(set) var isCheckingForUpdates = false
+    /// Tests answer the prompt instead of an `NSAlert`: returns the chosen button's action.
+    var presentUpdatePrompt: ((UpdatePrompt) -> UpdateAction?)?
+
+    /// "Check for Updates…": ask now, then say what came back — including the "up to date" and
+    /// "unreachable" answers that the card never shows.
+    func checkForUpdates() {
+        guard let update, !isCheckingForUpdates else { return }
+        isCheckingForUpdates = true
+        showNotice("Checking for updates\u{2026}", for: .seconds(2))
+        Task { @MainActor [weak self, weak update] in
+            guard let update else { return }
+            let result = await update.checkNow()
+            guard let self else { return }
+            self.isCheckingForUpdates = false
+            let prompt = UpdatePrompt.make(
+                result: result, running: update.checker.running, update: self.store.state.update)
+            self.present(prompt) { [weak update] action in
+                if let action { update?.perform(action) }
+            }
+        }
+    }
+
+    private func present(_ prompt: UpdatePrompt, then respond: @escaping (UpdateAction?) -> Void) {
+        if let presentUpdatePrompt {
+            respond(presentUpdatePrompt(prompt))
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = prompt.title
+        alert.informativeText = prompt.message
+        for button in prompt.buttons { alert.addButton(withTitle: button.title) }
+        if prompt.buttons.count > 1 { alert.buttons.last?.keyEquivalent = "\u{1B}" }
+        alert.beginSheetModal(for: window) { response in
+            let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            respond(prompt.buttons.indices.contains(index) ? prompt.buttons[index].action : nil)
         }
     }
 

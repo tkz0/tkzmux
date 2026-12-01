@@ -6,11 +6,12 @@ about the code in this repository; the file that backs it is named so you can ch
 **No telemetry, no analytics, no crash reporting.** tkzmux makes exactly **one** kind of network
 request of its own: the update check. A release build asks GitHub for the latest release —
 `GET https://api.github.com/repos/tkz0/tkzmux/releases/latest` — 15 seconds after launch, then
-every 4 hours, and again on wake or activation if the last check is older than that
-(`Sources/TkzApp/Update/UpdateChecker.swift`, `UpdateIntegration.swift`). The request carries an
+every 4 hours, again on wake or activation if the last check is older than that, and whenever
+you choose *Check for Updates…* in the app menu (`Sources/TkzApp/Update/UpdateChecker.swift`, `UpdateIntegration.swift`). The request carries an
 `Accept` header and `User-Agent: tkzmux/<version>` and nothing else: nothing about you, your
 sessions or your machine. The answer only ever shows the "Update available" card at the foot of
-the sidebar; closing that card hides it for that version for good. Builds made with `make app`
+the sidebar (or the *Check for Updates…* alert you asked for); closing that card hides it for
+that version until you go looking with *Check for Updates…*. Builds made with `make app`
 or `swift run` never check (their version is not a release), unless `TKZMUX_UPDATE_URL` points
 them at a feed on purpose. That is the whole `URLSession` story — there is no other one, and no
 `Network.framework` or `AF_INET` socket anywhere else in `Sources/`. The only other socket it

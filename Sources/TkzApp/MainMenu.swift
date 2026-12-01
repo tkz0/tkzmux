@@ -183,6 +183,8 @@ public enum MainMenu {
                                  action: #selector(MenuDispatcher.orderFrontAboutPanel(_:)),
                                  keyEquivalent: "")
         about.target = dispatcher
+        // Under About, where macOS apps keep it. Present only in a build that checks at all.
+        addCommand(.checkForUpdates, to: menu, shortcuts: shortcuts, dispatcher: dispatcher)
         menu.addItem(.separator())
         // The preferences themselves live in the Settings window (design 7a–d); the
         // menu only opens it. `reloadConfig` is still handlerless and so still absent.

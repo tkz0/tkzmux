@@ -35,12 +35,12 @@ struct UpdateIntegrationTests {
         status: Int? = 200,
         running: String = "0.7.0",
         scripted: [FakeCommandRunner.Scripted] = [],
-        bundleURL: URL = URL(fileURLWithPath: "/nonexistent/tkzmux.app")
+        bundleURL: URL = URL(fileURLWithPath: "/nonexistent/tkzmux.app"),
+        store: AppStore = AppStore(state: .fixture)
     ) -> Fixture {
         let body = try! JSONSerialization.data(withJSONObject: ["tag_name": tag, "html_url": "https://example.invalid/\(tag)"])
         let checker = UpdateChecker(feedURL: feed, running: running, environment: [:]) { _ in (body, status) }
         let clock = Clock()
-        let store = AppStore(state: .fixture)
         let fake = FakeCommandRunner(scripted)
         let capability = UpgradeCapability(brewPath: "/nonexistent/brew", caskroomPresent: true, isStandardInstall: true)
         let runner = UpgradeRunner(
@@ -94,6 +94,43 @@ struct UpdateIntegrationTests {
         f.integration.apply(.available(update))
         f.store.flush()
         #expect(f.store.state.update.available == update)
+    }
+
+    @Test("checkNow answers the caller, joins a check in flight, and un-hides a dismissed version")
+    func checkNowAnswers() async throws {
+        let f = Self.make()
+        defer { f.integration.stop() }
+        #expect(await f.integration.checkNow() == .unreachable)   // not started: no request
+        #expect(f.integration.lastCheckedAt == nil)
+
+        f.integration.start()
+        f.store.update { $0.dismissUpdate(version: "9.9.9") }
+        f.store.flush()
+        #expect(f.store.state.visibleUpdate == nil)
+
+        f.integration.check()
+        let first = try #require(f.integration.lastCheckedAt)
+        f.clock.now = first.addingTimeInterval(5)
+        let result = await f.integration.checkNow()
+        #expect(f.integration.lastCheckedAt == first)   // joined, not a second request
+        let update = AvailableUpdate(version: "9.9.9", releaseURL: "https://example.invalid/v9.9.9")
+        #expect(result == .available(update))
+        f.store.flush()
+        #expect(f.store.state.dismissedUpdateVersion == nil)
+        #expect(f.store.state.visibleUpdate == update)
+    }
+
+    @Test("checkNow reports up to date and unreachable, which the card never shows")
+    func checkNowQuietAnswers() async {
+        let current = Self.make(tag: "v0.7.0")
+        defer { current.integration.stop() }
+        current.integration.start()
+        #expect(await current.integration.checkNow() == .upToDate)
+
+        let offline = Self.make(status: 503)
+        defer { offline.integration.stop() }
+        offline.integration.start()
+        #expect(await offline.integration.checkNow() == .unreachable)
     }
 
     @Test("checkIfStale asks again only once the interval has passed")
@@ -265,5 +302,78 @@ struct UpdateRelaunchTests {
         #expect(script.contains("exec /usr/bin/open \"$2\""))
         #expect(!script.contains("open -n"))
         #expect(!script.contains("Contents/MacOS"))
+    }
+}
+
+// MARK: - Check for Updates… (window controller side)
+
+@MainActor
+@Suite(.serialized)
+struct CheckForUpdatesMenuTests {
+    @Test("No integration, no item; with one, the item sits under About and its answer is shown")
+    func menuItemAndPrompt() async throws {
+        let harness = MainWindowControllerTests.makeHarness()
+        defer { harness.tearDown() }
+        let controller = harness.controller
+        #expect(!controller.dispatcher.canPerform(.checkForUpdates))
+        #expect(MainMenu.commandItems(in: controller.buildMainMenu())[.checkForUpdates] == nil)
+
+        let f = UpdateIntegrationTests.make(store: harness.store)
+        defer { f.integration.stop() }
+        controller.update = f.integration
+        let app = try #require(controller.buildMainMenu().items.first?.submenu)
+        #expect(app.items.filter { !$0.isSeparatorItem }.prefix(2).map(\.title)
+            == ["About tkzmux", "Check for Updates\u{2026}"])
+
+        var shown: [UpdatePrompt] = []
+        controller.presentUpdatePrompt = { shown.append($0); return .openReleasePage }
+        #expect(controller.dispatcher.perform(.checkForUpdates))
+        #expect(controller.isCheckingForUpdates)
+        #expect(!controller.dispatcher.isEnabled(.checkForUpdates))
+        try await UpdateIntegrationTests.settle { !shown.isEmpty }
+        #expect(!controller.isCheckingForUpdates)
+        #expect(shown.first?.title == "tkzmux 9.9.9 is available")
+        // The chosen button ran the card's own action.
+        #expect(f.opened == [URL(string: "https://example.invalid/v9.9.9")!])
+    }
+}
+
+// MARK: - Prompt wording
+
+struct UpdatePromptTests {
+    static let available = AvailableUpdate(version: "0.8.0", releaseURL: "https://example.invalid/v0.8.0")
+
+    @Test("Up to date and unreachable are a single OK")
+    func quietAnswers() {
+        let current = UpdatePrompt.make(result: .upToDate, running: "0.7.0", update: UpdateState())
+        #expect(current.title == "You\u{2019}re up to date")
+        #expect(current.message == "tkzmux 0.7.0 is the newest version.")
+        #expect(current.buttons == [.init(title: "OK", action: nil)])
+        let offline = UpdatePrompt.make(result: .unreachable, running: "0.7.0", update: UpdateState())
+        #expect(offline.title == "Couldn\u{2019}t check for updates")
+        #expect(offline.buttons == [.init(title: "OK", action: nil)])
+    }
+
+    @Test("A newer release offers Homebrew only when the card would")
+    func available() {
+        let brew = UpdatePrompt.make(
+            result: .available(Self.available), running: "0.7.0", update: UpdateState(canUpgradeInPlace: true))
+        #expect(brew.title == "tkzmux 0.8.0 is available")
+        #expect(brew.buttons.map(\.action) == [.upgrade, .openReleasePage, nil])
+        let link = UpdatePrompt.make(
+            result: .available(Self.available), running: "0.7.0", update: UpdateState(canUpgradeInPlace: false))
+        #expect(link.buttons.map(\.action) == [.openReleasePage, nil])
+    }
+
+    @Test("An upgrade already running or installed is not offered again")
+    func phases() {
+        let running = UpdatePrompt.make(
+            result: .available(Self.available), running: "0.7.0",
+            update: UpdateState(phase: .running(step: "brew upgrade"), canUpgradeInPlace: true))
+        #expect(running.buttons.map(\.action) == [nil])
+        let ready = UpdatePrompt.make(
+            result: .available(Self.available), running: "0.7.0",
+            update: UpdateState(phase: .restartReady(installed: "0.8.0"), canUpgradeInPlace: true))
+        #expect(ready.buttons.map(\.action) == [.restart, nil])
     }
 }
