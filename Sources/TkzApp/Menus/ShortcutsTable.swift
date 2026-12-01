@@ -48,6 +48,9 @@ public struct ShortcutAction: Hashable, Sendable, RawRepresentable, CustomString
     public static let settings = ShortcutAction("settings")
     public static let openFolder = ShortcutAction("openFolder")
     public static let reloadConfig = ShortcutAction("reloadConfig")
+    /// No key: asks GitHub for the latest release now and answers in an alert, up to date or not.
+    /// Only in a build that checks at all (`UpdateIntegration.shouldRun`).
+    public static let checkForUpdates = ShortcutAction("checkForUpdates")
     /// No default — reachable through an override or the palette. ⌘T/⌘D went to the terminal
     ///, which is what they were reserved for.
     public static let nextSession = ShortcutAction("nextSession")
@@ -185,7 +188,7 @@ public enum ShortcutsTable {
         [
             .newSession, .newGroup, .searchSessions, .commandPalette, .toggleSidebar, .renameSession,
             .closeTerminal, .closeSession, .jumpToNeedsYou, .notifications, .settings,
-            .openFolder, .reloadConfig, .nextSession, .previousSession, .copyLastMessage,
+            .openFolder, .reloadConfig, .checkForUpdates, .nextSession, .previousSession, .copyLastMessage,
             .showFirstPrompt, .showChanges, .rebaseOntoBase,
             .resumeSession, .resumeAllInGroup, .toggleTheme,
             .increaseFontSize, .decreaseFontSize, .resetFontSize, .runDevServer,
@@ -254,6 +257,7 @@ public enum ShortcutsTable {
         case .settings: "Settings\u{2026}"
         case .openFolder: "Open Folder\u{2026}"
         case .reloadConfig: "Reload Config"
+        case .checkForUpdates: "Check for Updates\u{2026}"
         case .nextSession: "Next Session"
         case .previousSession: "Previous Session"
         case .copyLastMessage: "Copy Last Message"

@@ -43,7 +43,7 @@ public final class UpdateIntegration {
 
     private var timer: DispatchSourceTimer?
     private var observers: [NSObjectProtocol] = []
-    private var checkTask: Task<Void, Never>?
+    private var checkTask: Task<UpdateChecker.CheckResult, Never>?
     private var started = false
     private let now: () -> Date
     private let logger = Logger(subsystem: "se.tkz.tkzmux", category: "update")
@@ -131,15 +131,40 @@ public final class UpdateIntegration {
 
     /// One request now. Coalesces: a check already in flight is not doubled.
     public func check() {
-        guard started, checkTask == nil else { return }
+        guard started else { return }
+        runCheck()
+    }
+
+    /// "Check for Updates…": one request now, whatever the cadence says, and the answer handed
+    /// back so the menu can say "You're up to date" or "couldn't reach GitHub" — the timer's
+    /// checks stay silent on both. A check already in flight is joined rather than doubled.
+    ///
+    /// Asking is also taking back a dismissal: the card's `✕` hid that version "for good", but a
+    /// user who goes looking for an update wants to be shown the one there is.
+    public func checkNow() async -> UpdateChecker.CheckResult {
+        guard started else { return .unreachable }
+        let result = await runCheck().value
+        if case .available(let update) = result, store.state.dismissedUpdateVersion == update.version {
+            store.update { $0.undismissUpdate() }
+        }
+        return result
+    }
+
+    @discardableResult
+    private func runCheck() -> Task<UpdateChecker.CheckResult, Never> {
+        if let checkTask { return checkTask }
         lastCheckedAt = now()
         let checker = self.checker
-        checkTask = Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] in
             let result = await checker.check()
-            guard let self else { return }
-            self.checkTask = nil
-            self.apply(result)
+            if let self {
+                self.checkTask = nil
+                self.apply(result)
+            }
+            return result
         }
+        checkTask = task
+        return task
     }
 
     /// Wake / activation: only when the timer would have fired by now had the Mac stayed awake.

@@ -589,6 +589,11 @@ extension AppState {
         dismissedUpdateVersion = version
     }
 
+    /// "Check for Updates…" found the version the card's `✕` had hidden: show it again.
+    public mutating func undismissUpdate() {
+        dismissedUpdateVersion = nil
+    }
+
     // MARK: Accounts, usage
 
     public mutating func setAccount(_ account: Account) {
