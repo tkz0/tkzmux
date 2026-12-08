@@ -85,6 +85,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                         logger.warning("state.json: \(warning, privacy: .public)")
                     }
                 }
+                // The sidebar's update card and "Check for Updates…". Release builds only (a dev
+                // build checks when `TKZMUX_UPDATE_URL` points it at a feed); the first check is
+                // 15 s out. Before the menu is built: the integration is what registers the
+                // menu item's handler, and a handlerless action gets no item.
+                if UpdateIntegration.shouldRun() {
+                    let updateIntegration = UpdateIntegration(store: store)
+                    controller.update = updateIntegration
+                    update = updateIntegration
+                }
                 // After the window: the menu's handlers capture the controller.
                 controller.installMainMenu()
                 controller.showWindow()
@@ -150,13 +159,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 attention = notifier
                 // The NEEDS YOU count on the Dock icon (TKZ-67).
                 dockBadge = DockBadge(store: store)
-                // The sidebar's update card. Release builds only (a dev build checks
-                // when `TKZMUX_UPDATE_URL` points it at a feed); the first check is 15 s out.
-                if UpdateIntegration.shouldRun() {
-                    let updateIntegration = UpdateIntegration(store: store)
-                    controller.update = updateIntegration
-                    update = updateIntegration
-                }
                 // After the integration: every resume must run through the shim the
                 // installer just wrote, so the launch frame binds its pid.
                 if restored.loaded != nil { controller.autoResumeIfEnabled() }
